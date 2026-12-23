@@ -937,7 +937,9 @@ class WC_Gateway_LyraEmbedded extends WC_Payment_Gateway
 
                 // Manage refunds and transaction amount updates from merchant BO.
                 if ((in_array($ipn_src, ['BO', 'MERCH_BO'], true)) && ($current_status !== 'refunded')) {
-                    $this->process_refund_from_bo($order, $payment_result);
+                    if (! $this->process_refund_from_bo($order, $payment_result)) {
+                        die('KO-Unable to process refund or transaction amount update.');
+                    }
                 }
 
                 // Order success registered and payment success received.
@@ -1445,7 +1447,7 @@ class WC_Gateway_LyraEmbedded extends WC_Payment_Gateway
      *
      * @param WC_Order $order          Related WooCommerce order.
      * @param array    $payment_result Gateway payment payload.
-     * @return void
+     * @return bool False if the order amount cannot be converted.
      */
     private function process_refund_from_bo($order, $payment_result)
     {
@@ -1477,14 +1479,20 @@ class WC_Gateway_LyraEmbedded extends WC_Payment_Gateway
 
             if (! $last_updated_amount || $amount < $last_updated_amount) {
                 $process_wc_refund = true;
-                self::lyra_embedded_set_last_amount($order, $amount);
-
                 if ($last_updated_amount) {
                     $refund_amount = $last_updated_amount - $amount;
                 } else {
                     $total_order_in_cents = $currency->convertAmountToInteger($order->get_total());
+                    if ($total_order_in_cents === false) {
+                        self::log_error("Invalid amount for order #{$order->get_id()}; unable to process transaction amount update.");
+
+                        return false;
+                    }
+
                     $refund_amount = $total_order_in_cents - $amount;
                 }
+
+                self::lyra_embedded_set_last_amount($order, $amount);
 
                 $reason = sprintf(__('Update of transaction amount in %s Back Office.', 'woo-lyra-embedded-payment' ), LyraEmbeddedTools::get_default('BACKOFFICE_NAME'));
             }
@@ -1516,5 +1524,7 @@ class WC_Gateway_LyraEmbedded extends WC_Payment_Gateway
                 $order->add_order_note(sprintf(__('Online Refund of %1$s - Reason: %2$s.', 'woo-lyra-embedded-payment'), $refund_amount . $order->get_currency(), $reason));
             }
         }
+
+        return true;
     }
 }

@@ -155,6 +155,13 @@ class LyraEmbeddedSubscriptionProcessor
             return false;
         }
 
+        $amount = $currency->convertAmountToInteger($renewal_total);
+        if ($amount === false) {
+            WC_Gateway_LyraEmbedded::log_error("Invalid amount for renewal order #{$order_id}, cannot process renewal payment.");
+
+            return false;
+        }
+
         $is_hpos_enabled = LyraEmbeddedTools::is_hpos_enabled();
 
         $billing_persontype = LyraEmbeddedTools::get_meta_data($renewal_order, '_billing_persontype', $is_hpos_enabled);
@@ -202,7 +209,7 @@ class LyraEmbeddedSubscriptionProcessor
                 ]
             ],
             'contrib' => LyraEmbeddedTools::get_contrib(),
-            'amount' => $currency->convertAmountToInteger($renewal_total),
+            'amount' => $amount,
             'currency' => $currency->getAlpha3(),
             'formAction' => 'SILENT',
             'paymentMethodToken' => $saved_identifier,
