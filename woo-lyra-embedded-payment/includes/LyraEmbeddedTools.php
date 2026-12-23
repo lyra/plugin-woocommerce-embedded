@@ -41,7 +41,7 @@ class LyraEmbeddedTools
     /**
      * @var string The current plugin version.
      */
-    private static $PLUGIN_VERSION = '1.0.3';
+    private static $PLUGIN_VERSION = '1.0.4';
 
     /**
      * @var string The REST API base URL.
@@ -405,6 +405,13 @@ class LyraEmbeddedTools
 
         $currency = LyraApi::findCurrencyByAlphaCode(get_woocommerce_currency(), self::get_white_label());
         $amount = $currency->convertAmountToInteger(WC()->cart->get_total(false));
+
+        if ($amount === false) {
+            WC_Gateway_LyraEmbedded::log_error('Invalid cart amount; unable to create form token.');
+
+            return false;
+        }
+
         $formAction = self::is_one_click_enabled() ? 'CUSTOMER_WALLET' : 'PAYMENT';
 
         $customer =  WC()->customer;
@@ -552,9 +559,11 @@ class LyraEmbeddedTools
                 get_woocommerce_currency(), self::get_default('GATEWAY_NAME')));
         }
 
-        $amount = $currency->convertAmountToInteger($order->get_total());
-        if (self::is_subscription_change_payment_gateway()) {
-            $amount = 0;
+        $amount = self::is_subscription_change_payment_gateway() ? 0 : $currency->convertAmountToInteger($order->get_total());
+        if ($amount === false) {
+            WC_Gateway_LyraEmbedded::log_error("Invalid amount for order #{$order_id}; unable to create form token.");
+
+            return false;
         }
 
         $is_hpos_enabled = self::is_hpos_enabled();
@@ -738,18 +747,25 @@ class LyraEmbeddedTools
             if ($cart_product) {
                 $name = $cart_product->get_name();
                 $price = $cart_product->get_price();
-                $rates = WC_Tax::get_rates($cart_product->get_tax_class());
-                $taxes = WC_Tax::calc_tax($price, $rates, false);
-                $tax_amount = array_sum($taxes);
-                $rate = $price > 0 ? ($tax_amount / $price) * 100 : 0;
 
                 $product = [
                     "productLabel" => substr(preg_replace($product_label_regex_not_allowed, ' ', $name), 0, 255),
                     "productRef" => $cart_product->get_id(),
-                    "productQty" => $quantity,
-                    "productAmount" => $currency->convertAmountToInteger($price),
-                    "productVat" => number_format($rate, 4, '.', '')
+                    "productQty" => $quantity
                 ];
+
+                $product_amount = $currency->convertAmountToInteger($price);
+                if ($product_amount !== false) {
+                    $rates = WC_Tax::get_rates($cart_product->get_tax_class());
+                    $taxes = WC_Tax::calc_tax($price, $rates, false);
+                    $tax_amount = array_sum($taxes);
+                    $rate = $price > 0 ? ($tax_amount / $price) * 100 : 0;
+
+                    $product["productAmount"] = $product_amount;
+                    $product["productVat"] = number_format($rate, 4, '.', '');
+                } else {
+                    WC_Gateway_LyraEmbedded::log_error("Invalid amount for product: {$name}; amount and VAT omitted.");
+                }
 
                 array_push($products, $product);
             }
